@@ -1,0 +1,84 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  install-latest:
+    name: Install latest (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./
+        with:
+          run: creft --version
+
+  install-pinned:
+    name: Install pinned version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./
+        id: creft
+        with:
+          version: '0.2.8'
+          run: creft --version
+      - name: Verify version
+        shell: bash
+        run: |
+          INSTALLED=$(creft --version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')
+          [ "${INSTALLED}" = "0.2.8" ] || { echo "::error::Expected 0.2.8, got ${INSTALLED}"; exit 1; }
+
+  cache-populate:
+    name: Populate cache
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./
+        with:
+          version: '0.2.8'
+
+  cache-hit:
+    name: Verify cache hit
+    needs: [cache-populate]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./
+        id: creft
+        with:
+          version: '0.2.8'
+      - name: Verify cache hit
+        shell: bash
+        run: |
+          if [ "${{ steps.creft.outputs.cache-hit }}" != "true" ]; then
+            echo "::error::Expected cache-hit=true, got '${{ steps.creft.outputs.cache-hit }}'"
+            exit 1
+          fi
+
+  multi-command:
+    name: Multi-line run input
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./
+        with:
+          run: |
+            creft --version
+            creft --help
+
+  install-only:
+    name: Install only (no run input)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./
+      - name: Use creft in subsequent step
+        shell: bash
+        run: creft --version

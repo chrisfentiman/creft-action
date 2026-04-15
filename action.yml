@@ -1,0 +1,98 @@
+name: 'Setup creft'
+description: 'Install creft and run skills in CI'
+author: 'Chris Fentiman'
+branding:
+  icon: 'terminal'
+  color: 'gray-dark'
+
+inputs:
+  version:
+    description: 'creft version to install (e.g., "0.2.8"). Defaults to latest.'
+    required: false
+    default: 'latest'
+  run:
+    description: 'Skill command(s) to run after install. Newline-separated for multiple.'
+    required: false
+    default: ''
+  plugins:
+    description: 'Newline-separated list of plugins to set up before running.'
+    required: false
+    default: ''
+  token:
+    description: 'GitHub token for resolving the latest release version. Defaults to github.token.'
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  version:
+    description: 'The version of creft that was installed'
+    value: ${{ steps.version.outputs.version }}
+  cache-hit:
+    description: 'Whether the binary was restored from cache'
+    value: ${{ steps.cache.outputs.cache-hit }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Resolve version
+      id: version
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        REQUESTED_VERSION: ${{ inputs.version }}
+      run: |
+        if [ "${REQUESTED_VERSION}" = "latest" ]; then
+          TAG=$(gh release view --repo chrisfentiman/creft --json tagName -q '.tagName')
+          # Strip creft-v prefix for the human-readable version output
+          VERSION="${TAG#creft-v}"
+        else
+          VERSION="${REQUESTED_VERSION}"
+          TAG="creft-v${VERSION}"
+        fi
+        echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+        echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+    - name: Cache creft binary
+      id: cache
+      uses: actions/cache@v5
+      with:
+        path: ${{ runner.tool_cache }}/creft/${{ steps.version.outputs.version }}
+        key: creft-${{ steps.version.outputs.version }}-${{ runner.os }}-${{ runner.arch }}
+
+    - name: Install creft
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        CREFT_VERSION: ${{ steps.version.outputs.tag }}
+        CREFT_INSTALL_DIR: ${{ runner.tool_cache }}/creft/${{ steps.version.outputs.version }}
+      run: curl -fsSL https://creft.run?source=github_action | sh
+
+    - name: Add creft to PATH
+      shell: bash
+      run: echo "${{ runner.tool_cache }}/creft/${{ steps.version.outputs.version }}" >> "$GITHUB_PATH"
+
+    - name: Verify installation
+      shell: bash
+      run: creft --version
+
+    - name: Setup plugins
+      if: inputs.plugins != ''
+      shell: bash
+      run: |
+        while IFS= read -r plugin; do
+          [ -z "${plugin}" ] && continue
+          echo "::group::creft plugin install ${plugin}"
+          creft plugin install "${plugin}"
+          echo "::endgroup::"
+        done <<< "${{ inputs.plugins }}"
+
+    - name: Run skills
+      if: inputs.run != ''
+      shell: bash
+      run: |
+        while IFS= read -r cmd; do
+          [ -z "${cmd}" ] && continue
+          echo "::group::${cmd}"
+          eval "${cmd}"
+          echo "::endgroup::"
+        done <<< "${{ inputs.run }}"
